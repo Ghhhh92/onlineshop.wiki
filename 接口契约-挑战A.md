@@ -48,6 +48,7 @@
 | POST | `/api/customer/register` | JSON：username、password、phone、defaultAddress | 客户注册 |
 | POST | `/api/customer/login` | JSON：username、password | 客户登录 |
 | GET | `/api/customer/me` | — | 当前客户信息 |
+| GET | `/api/customer/orders` | `page`、`size` | 当前客户的我的订单（需客户登录） |
 | POST | `/api/customer/logout` | — | 退出登录 |
 | GET | `/api/seller/customer/list` | `page`、`size` | 卖家查看注册客户（需卖家登录） |
 | GET | `/api/seller/customer/{id}/orders` | 路径参数 | 某客户的购买历史（需卖家登录） |
