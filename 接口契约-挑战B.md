@@ -10,7 +10,7 @@
 - 统一前缀 `/api`
 - 返回体固定为 `{ code, message, data }`，`code = 200` 表示成功，其余按业务异常处理
 - 需要登录的接口未登录返回 `401`，前端统一跳登录页（客户登录走 `@RequireCustomerLogin`，卖家登录走会话）
-- 分页返回 `{ items, total, page, size }`
+- 分页返回 `{ records, total }`，与项目其它分页接口一致
 - 金额字段 `price` 为数字，两位小数；时间字段为 `yyyy-MM-dd HH:mm:ss`
 
 ## 二、订单状态机（14231 的核心）
