@@ -1,9 +1,9 @@
 # 接口契约 · 挑战需求 B
 
-- 版本：v1
+- 版本：v2
 - 日期：2026-11-17
 - 维护：高佳豪
-- 说明：本页是迭代 4 前后端联调的唯一依据，接口有变动先改这里再改代码。
+- 说明：本页是迭代 4 前后端联调的唯一依据，接口有变动先改这里再改代码。订单状态与取消规则依据课程「课程需求」页挑战需求 B 的原文。
 
 ## 一、通用约定
 
@@ -15,29 +15,35 @@
 
 ## 二、订单状态机（14231 的核心）
 
-订单状态共 **5 个**：
+课程原文规定订单含 **5 个业务状态**：客户下单、商家确认、备货完成、开始发货、交易完成；取消后进入「已取消」。因此状态值共 **6 个**：
 
 | 状态值 | 中文 | 说明 |
 | --- | --- | --- |
-| `PENDING` | 待确认 | 客户下单后的初始状态 |
-| `CONFIRMED` | 已确认 | 卖家确认订单 |
-| `SHIPPED` | 已发货 | 卖家发货 |
-| `COMPLETED` | 已完成 | 买家确认收货 / 卖家标记完成，终态 |
-| `CANCELED` | 已取消 | 客户或卖家取消，终态 |
+| `PENDING` | 客户下单 | 客户下单后的初始状态 |
+| `CONFIRMED` | 商家确认 | 商家确认订单 |
+| `PREPARED` | 备货完成 | 商家备货完成，尚未发货 |
+| `SHIPPED` | 开始发货 | 商家已发货 |
+| `COMPLETED` | 交易完成 | 商家标记交易完成，终态 |
+| `CANCELED` | 已取消 | 客户或商家取消，终态 |
 
 合法流转：
 
 | 当前状态 | 动作 | 目标状态 | 可执行角色 | 校验 |
 | --- | --- | --- | --- | --- |
-| `PENDING` | 确认 | `CONFIRMED` | 卖家 | 仅本人商品相关订单 |
-| `PENDING` | 取消 | `CANCELED` | 客户 / 卖家 | 客户只能取消自己的订单 |
-| `CONFIRMED` | 发货 | `SHIPPED` | 卖家 | 校验库存充足，不足则拒绝并提示缺货 |
-| `CONFIRMED` | 取消 | `CANCELED` | 客户 / 卖家 | 同上 |
-| `SHIPPED` | 完成 | `COMPLETED` | 客户 | 仅本人订单 |
-| `COMPLETED` | — | — | — | 终态，不可流转 |
-| `CANCELED` | — | — | — | 终态，不可流转 |
+| `PENDING` | 确认 | `CONFIRMED` | 商家 | 仅本店订单 |
+| `CONFIRMED` | 备货完成 | `PREPARED` | 商家 | 仅本店订单 |
+| `PREPARED` | 开始发货 | `SHIPPED` | 商家 | 校验「本商品已发货量 + 本单数量 ≤ 当前库存」，不足则拒绝发货，订单停在备货完成 |
+| `SHIPPED` | 交易完成 | `COMPLETED` | 商家 | 逐商品二次校验库存，通过后按明细数量原子扣减；库存减到 0 的商品自动转为售罄 |
+| `PENDING` / `CONFIRMED` / `PREPARED` | 取消 | `CANCELED` | 客户 / 商家 | 客户取消仅限「开始发货前」的三种状态，且只能取消本人订单 |
+| `PENDING` / `CONFIRMED` / `PREPARED` / `SHIPPED` | 取消 | `CANCELED` | 商家 | 商家可取消至「交易完成前」，即四种状态均可取消 |
+| `COMPLETED` / `CANCELED` | — | — | — | 终态，不可再流转 |
 
-非法流转一律拦截，返回 `code = 400`，`message` 说明原因（如「当前状态不可取消」）。发货时才扣减库存：扣减后库存为 0 的商品按挑战 A 的四态规则转为售罄。
+要点：
+
+1. **客户取消截止到「开始发货」之前**，即客户下单、商家确认、备货完成三态；一旦进入开始发货，客户不可取消。
+2. **商家取消截止到「交易完成」之前**，即客户下单、商家确认、备货完成、开始发货四态；交易完成后不可取消。
+3. **库存扣减发生在「交易完成」时**：开始发货只做库存校验不扣减，交易完成时原子扣减，扣到 0 自动售罄。
+4. 非法流转一律拦截，返回 `code = 400`，`message` 说明原因（如「当前状态不可取消」）。
 
 ## 三、购物车（客户登录）
 
@@ -67,8 +73,7 @@
 | POST | `/api/customer/order` | JSON：`productId`、`quantity` | 直接下单（不经过购物车），返回订单 id 与订单号 |
 | GET | `/api/customer/order/list` | `page`、`size`、`status`（可选） | 我的订单，按下单时间倒序 |
 | GET | `/api/customer/order/{id}` | 路径参数 | 订单详情，含明细快照（商品名、单价、数量） |
-| POST | `/api/customer/order/{id}/cancel` | 路径参数 | 客户取消订单，仅 `PENDING`、`CONFIRMED` 可取消 |
-| POST | `/api/customer/order/{id}/complete` | 路径参数 | 客户确认收货，仅 `SHIPPED` 可完成 |
+| POST | `/api/customer/order/{id}/cancel` | 路径参数 | 客户取消订单，仅 `PENDING`、`CONFIRMED`、`PREPARED` 可取消 |
 
 ## 六、订单（卖家登录）
 
@@ -76,9 +81,11 @@
 | --- | --- | --- | --- |
 | GET | `/api/seller/order/list` | `page`、`size`、`status`（可选） | 订单列表，按下单时间倒序 |
 | GET | `/api/seller/order/{id}` | 路径参数 | 订单详情，含客户信息与明细 |
-| POST | `/api/seller/order/{id}/confirm` | 路径参数 | 确认订单，`PENDING` → `CONFIRMED` |
-| POST | `/api/seller/order/{id}/ship` | 路径参数 | 发货，`CONFIRMED` → `SHIPPED`，校验并扣减库存 |
-| POST | `/api/seller/order/{id}/cancel` | 路径参数 | 商家取消，`PENDING`、`CONFIRMED` → `CANCELED` |
+| POST | `/api/seller/order/{id}/confirm` | 路径参数 | 商家确认，`PENDING` → `CONFIRMED` |
+| POST | `/api/seller/order/{id}/prepare` | 路径参数 | 备货完成，`CONFIRMED` → `PREPARED` |
+| POST | `/api/seller/order/{id}/ship` | 路径参数 | 开始发货，`PREPARED` → `SHIPPED`，校验库存但不扣减 |
+| POST | `/api/seller/order/{id}/complete` | 路径参数 | 交易完成，`SHIPPED` → `COMPLETED`，校验并原子扣减库存 |
+| POST | `/api/seller/order/{id}/cancel` | 路径参数 | 商家取消，`PENDING`、`CONFIRMED`、`PREPARED`、`SHIPPED` → `CANCELED` |
 
 ## 七、数据表（Flyway V5 新增）
 
@@ -93,7 +100,9 @@
 
 ## 八、前端对接约定
 
-1. 订单状态在前端统一映射：待确认 / 已确认 / 已发货 / 已完成 / 已取消
-2. 按钮可见性按状态控制：`PENDING` 显示「确认」「取消」，`CONFIRMED` 显示「发货」「取消」，`SHIPPED` 显示「确认收货」
+1. 订单状态统一映射：客户下单 / 商家确认 / 备货完成 / 开始发货 / 交易完成 / 已取消
+2. 按钮可见性按状态与角色控制：
+   - 卖家：`PENDING` 显示「确认」「取消」；`CONFIRMED` 显示「备货完成」「取消」；`PREPARED` 显示「开始发货」「取消」；`SHIPPED` 显示「交易完成」「取消」
+   - 客户：`PENDING`、`CONFIRMED`、`PREPARED` 显示「取消订单」；`SHIPPED` 起不再显示取消
 3. 已下架商品在购物车、收藏列表中置灰不可勾选，下单时整单拦截
 4. 所有请求走 `/api`，响应拦截器统一处理错误提示与 401 跳转
