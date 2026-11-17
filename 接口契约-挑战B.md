@@ -87,14 +87,16 @@
 | POST | `/api/seller/order/{id}/complete` | 路径参数 | 交易完成，`SHIPPED` → `COMPLETED`，校验并原子扣减库存 |
 | POST | `/api/seller/order/{id}/cancel` | 路径参数 | 商家取消，`PENDING`、`CONFIRMED`、`PREPARED`、`SHIPPED` → `CANCELED` |
 
-## 七、数据表（Flyway V5 新增）
+## 七、数据表（Flyway 迁移）
 
-| 表 | 主要字段 |
-| --- | --- |
-| `customer_order` | id、order_no、customer_id、status、total_amount、created_at、updated_at |
-| `customer_order_item` | id、order_id、product_id、product_name（快照）、price（快照）、quantity |
-| `customer_cart` | id、customer_id、product_id、quantity、created_at、updated_at，`customer_id + product_id` 唯一 |
-| `customer_favorite` | id、customer_id、product_id、created_at，`customer_id + product_id` 唯一 |
+订单两张表在 **V5**（已完成）；购物车与收藏两张表在 **V6**（由后端购物车任务负责，避免两人同时改同一个迁移脚本）。
+
+| 迁移 | 表 | 主要字段 |
+| --- | --- | --- |
+| V5 | `customer_order` | id、order_no、customer_id、status、total_amount、create_time、update_time |
+| V5 | `customer_order_item` | id、order_id、product_id、product_name（快照）、price（快照）、quantity |
+| V6 | `customer_cart` | id、customer_id、product_id、quantity、create_time、update_time，`customer_id + product_id` 唯一 |
+| V6 | `customer_favorite` | id、customer_id、product_id、create_time，`customer_id + product_id` 唯一 |
 
 订单明细中的商品名与单价为**下单时快照**，商品后续改名改价不影响历史订单。
 
