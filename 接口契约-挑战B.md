@@ -79,8 +79,8 @@
 
 | 方法 | 路径 | 参数 | 说明 |
 | --- | --- | --- | --- |
-| GET | `/api/seller/order/list` | `page`、`size`、`status`（可选） | 订单列表，按下单时间倒序 |
-| GET | `/api/seller/order/{id}` | 路径参数 | 订单详情，含客户信息与明细 |
+| GET | `/api/seller/order/list` | `page`、`size`、`status`（可选） | 订单列表，按下单时间倒序；每条带下单客户的 `customerUsername`、`customerPhone` |
+| GET | `/api/seller/order/{id}` | 路径参数 | 订单详情，含客户信息与明细；客户侧查看时这两个字段为空 |
 | POST | `/api/seller/order/{id}/confirm` | 路径参数 | 商家确认，`PENDING` → `CONFIRMED` |
 | POST | `/api/seller/order/{id}/prepare` | 路径参数 | 备货完成，`CONFIRMED` → `PREPARED` |
 | POST | `/api/seller/order/{id}/ship` | 路径参数 | 开始发货，`PREPARED` → `SHIPPED`，校验库存但不扣减 |
