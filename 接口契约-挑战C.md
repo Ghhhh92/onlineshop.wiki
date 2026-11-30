@@ -14,9 +14,9 @@
 - 金额字段为数字，两位小数；时间字段为 `yyyy-MM-dd HH:mm:ss`
 - 支付方式取值：`BANK_CARD`（银行卡）、`CREDIT_CARD`（信用卡）、`ALIPAY`（支付宝）、`WECHAT`（微信）
 
-## 二、订单状态机（8 态）
+## 二、订单状态机（7 个流转状态 + 已取消）
 
-在挑战需求 B 的 5 个业务状态基础上，按课程原文增加「待支付」「已支付」：
+在挑战需求 B 的 5 个业务状态基础上，按课程原文增加「待支付」「已支付」，形成 7 个流转状态；「已取消」是取消后的终态标记，不计入流转状态：
 
 | 状态值 | 中文 | 说明 |
 | --- | --- | --- |
@@ -48,7 +48,7 @@
 1. **下单即客户下单**，进入收银台时转「待支付」；两种未支付状态共用 24 小时超时。
 2. **未支付不能确认与发货**：商家确认只接受 `PAID`。
 3. **交易完成由客户确认收货触发**：原卖家 `complete` 接口下线，库存改在确认收货时原子扣减。
-4. **库存规则不变**：下单、支付、发货不扣库存；取消未完成订单不产生库存变化；售后退货才回补。
+4. **库存采用预占方案**：下单时按明细数量预占库存，可用库存不足整单拦截；取消、支付超时、售后退货均释放或回补库存；交易完成时把预占转为实际扣减，保证取消能正确回补且不超卖。
 5. 非法流转返回 `code = 400`，`message` 说明原因（如「当前状态不可确认」）。
 6. 超时任务每分钟扫描一次；测试环境可通过配置调整超时时长。
 
@@ -61,6 +61,8 @@
 | GET | `/api/customer/order/{id}/payment` | — | 查询当前支付单，无支付单返回 `null` |
 
 支付单返回字段：`paymentNo`、`orderId`、`method`、`amount`、`status`（`INIT` / `SUCCESS` / `FAILED`）、`payTime`。
+
+退款：已支付订单取消或售后结果为退款时，生成退款记录（`refundNo`、`orderId`、`afterSaleId`、`amount`、`status`、`refundTime`），按原路退回（模拟），供对账使用。
 
 > 本迭代不接真实支付渠道，按课程允许的沙箱方式实现；确认接口由收银台页面调用，用于模拟渠道回调。
 
@@ -92,7 +94,7 @@
 | GET | `/api/customer/order/list` | `page`、`size`、`status`（可选） | 我的订单，状态支持 8 个新值 |
 | GET | `/api/customer/order/{id}` | — | 订单详情，新增收货地址快照、支付信息、物流信息 |
 | POST | `/api/customer/order/{id}/cancel` | — | 开始发货前可取消；已支付订单记录模拟退款 |
-| POST | `/api/customer/order/{id}/confirm-receipt` | — | 确认收货：`SHIPPED` → `COMPLETED`，按明细扣减库存 |
+| POST | `/api/customer/order/{id}/confirm-receipt` | — | 确认收货：`SHIPPED` → `COMPLETED`，把该订单的预占库存转为实际扣减 |
 | GET | `/api/customer/order/{id}/logistics` | — | 物流信息与节点列表，未发货返回空节点 |
 
 订单详情新增字段：
@@ -106,6 +108,8 @@
 
 购物车结算接口 `POST /api/customer/cart/checkout` 同步增加可选 `addressId`，规则与直接下单一致。
 
+下单库存：创建订单时按明细数量预占库存（`reserved_stock`），可用库存不足整单拦截；取消、支付超时释放预占，交易完成时把预占转为实际扣减。
+
 ## 六、订单（卖家登录）
 
 | 方法 | 路径 | 参数 | 说明 |
@@ -114,7 +118,7 @@
 | GET | `/api/seller/order/{id}` | — | 订单详情，含客户信息、收货地址快照、支付信息与物流信息 |
 | POST | `/api/seller/order/{id}/confirm` | — | 确认：仅 `PAID` → `CONFIRMED` |
 | POST | `/api/seller/order/{id}/prepare` | — | 备货完成：`CONFIRMED` → `PREPARED` |
-| POST | `/api/seller/order/{id}/ship` | JSON：`logisticsCompany`、`trackingNo` | 发货：`PREPARED` → `SHIPPED`，物流信息必填，库存校验规则同挑战 B |
+| POST | `/api/seller/order/{id}/ship` | JSON：`logisticsCompany`、`trackingNo` | 发货：`PREPARED` → `SHIPPED`，物流信息必填，校验本单预占库存仍然有效 |
 | POST | `/api/seller/order/{id}/cancel` | — | 交易完成前可取消；已支付订单记录模拟退款 |
 | POST | `/api/seller/order/{id}/logistics` | JSON：`status`、`description`、`time`（可选） | 追加一条物流节点，仅 `SHIPPED` / `COMPLETED` 可操作 |
 | GET | `/api/seller/order/{id}/logistics` | — | 查看该订单物流信息与节点 |
@@ -152,7 +156,7 @@
 
 1. 仅 `SUBMITTED` 状态可录入结果，录入后不可修改。
 2. `RETURN`：按该明细数量回补库存；商品为售罄时恢复在售。
-3. `REFUND`：仅已支付订单可退款，记录模拟退款；`refundAmount` 为空时按明细金额。
+3. `REFUND`：仅已支付订单可退款，生成退款记录并按原路退回（模拟），供对账；`refundAmount` 为空时按明细金额。
 4. `EXCHANGE` / `OTHER`：只记录结果与备注，不改变库存。
 5. 系统只保留申请单与最终结果，不记录线下协商过程。
 
@@ -163,7 +167,9 @@
 | 迁移 | 负责人 | 表 / 变更 | 主要字段 |
 | --- | --- | --- | --- |
 | V7 | 高佳豪 | `customer_order` 扩展 | `pay_method`、`pay_time`、`receiver_name`、`receiver_phone`、`receiver_address` |
+| V7 | 高佳豪 | `product` 扩展 | `reserved_stock`（下单预占量，可用库存 = `stock - reserved_stock`） |
 | V7 | 高佳豪 | `order_payment` | id、payment_no、order_id、method、amount、status、pay_time、create_time |
+| V7 | 高佳豪 | `order_refund` | id、refund_no、order_id、after_sale_id、amount、status、refund_time、create_time |
 | V8 | 范与恒 | `customer_address` | id、customer_id、receiver_name、phone、region、detail、is_default、create_time、update_time |
 | V9 | 范与恒 | `customer_order` 扩展 | `logistics_company`、`tracking_no` |
 | V9 | 范与恒 | `order_logistics_node` | id、order_id、status、description、node_time、create_time |
@@ -187,10 +193,12 @@
 6. 售后：申请页支持上传图片并预览；商家售后列表可录入结果类型与备注。
 7. 所有请求走 `/api`，响应拦截器统一处理错误提示与 401 跳转。
 
-## 十一、待确认事项
+## 十一、已确认事项（2026-11-30 助教答复）
 
-| 事项 | 当前处理 |
+| 事项 | 结论 |
 | --- | --- |
-| 线下「一手交钱一手交货」是否完全废止 | 以线上支付为主流程，保留原线下流程代码但不作为演示路径 |
-| 售后可发起的具体状态边界 | 暂按 `PAID` 起至 `COMPLETED`，助教确认后调整 |
-| 售后结果是否强制退款金额、退货单号 | 作为可选字段，不强制填写 |
+| 订单状态数量 | 7 个流转状态；「已取消」是终态标记，不计入流转状态 |
+| 库存规则 | 取消、超时、售后退货都要回补；下单或支付时预占库存，交易完成时才实际扣减，由团队选择「取消能正确回补、不超卖」的方案 |
+| 售后发起状态 | 已支付及之后各状态；待支付订单直接取消，不走售后 |
+| 售后结果字段 | 结果类型（退货 / 退款 / 换货）必填；退款金额、退货单号可选，但必须保留退款记录用于对账 |
+| 线下交易方式 | 线上支付已覆盖银行卡、信用卡、支付宝、微信，不再需要线下「一手交钱一手交货」 |
